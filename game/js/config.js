@@ -1,0 +1,87 @@
+// config.js — board size, terrain rules, unit classes and the three maps
+export const COLS = 12, ROWS = 9, TILE = 64;
+
+export const TERRAIN = {
+  '.': { name: 'Wet sand',    cost: 1, color: '#d9bd83', edge: '#c3a468' },
+  '=': { name: 'Pier planks', cost: 1, color: '#9a6b43', edge: '#7d5433' },
+  '^': { name: 'Reef crest',  cost: 2, color: '#e58e6d', edge: '#c96a4a', high: true },
+  '~': { name: 'Kelp bed',    cost: 2, color: '#2e7d6b', edge: '#1f5c4e', cover: true },
+  'o': { name: 'Tidepool',    cost: 2, color: '#3d9bc4', edge: '#2a7ba3', hazard: true },
+  '#': { name: 'Basalt rock', cost: 99, color: '#4a4a58', edge: '#33333f', blocked: true },
+  '*': { name: 'Lantern beacon', cost: 1, color: '#e8c96a', edge: '#c49a2e', beacon: true },
+};
+
+// glyph = the silhouette letter stamped on the token; shape = drawn outline
+export const CLASSES = {
+  warden:    { label: 'Warden',     glyph: 'W', shape: 'shield', color: '#f2a03d', hp: 30, move: 4, rMin: 1, rMax: 1, atk: 9,  def: 3, spd: 6,  hit: 90,
+               ability: 'push',   abilityName: 'Bulwark Push', cdMax: 3,
+               blurb: 'Armoured anchor. Shoves husks into tidepools and rock.' },
+  harpooner: { label: 'Harpooner',  glyph: 'H', shape: 'spear',  color: '#37c8d9', hp: 20, move: 4, rMin: 2, rMax: 3, atk: 8,  def: 1, spd: 8,  hit: 88,
+               ability: 'mark',   abilityName: 'Lantern Mark', cdMax: 2,
+               blurb: 'Marks a husk in lanternlight: allies hit it for +50%.' },
+  mender:    { label: 'Mender',     glyph: 'M', shape: 'lantern',color: '#7ee08a', hp: 21, move: 4, rMin: 1, rMax: 2, atk: 5,  def: 1, spd: 7,  hit: 90,
+               ability: 'mend',   abilityName: 'Mend & Shield', cdMax: 3,
+               blurb: 'Heals 10 and wraps an ally in a 6-point light-shield.' },
+  tidecaller:{ label: 'Tidecaller', glyph: 'T', shape: 'wave',   color: '#b78cff', hp: 19, move: 4, rMin: 2, rMax: 3, atk: 9,  def: 0, spd: 5,  hit: 85,
+               ability: 'storm',  abilityName: 'Stormcall', cdMax: 3,
+               blurb: 'Her splash soaks husks Wet; Stormcall punishes the Wet.' },
+  scout:     { label: 'Scout',      glyph: 'S', shape: 'diamond',color: '#ffe066', hp: 22, move: 6, rMin: 1, rMax: 1, atk: 8,  def: 1, spd: 10, hit: 92,
+               ability: 'slip',   abilityName: 'Slipstream', cdMax: 3,
+               blurb: 'Flanks for +5. Slipstream: +4 move and +4 attack now.' },
+  husk:      { label: 'Reef Husk',  glyph: 'h', shape: 'spike',  color: '#c94f6d', hp: 18, move: 4, rMin: 1, rMax: 1, atk: 7,  def: 1, spd: 5,  hit: 85,
+               ability: 'none',   abilityName: '—', cdMax: 99, blurb: 'A drowned shell that walks.' },
+  spitter:   { label: 'Brine Spitter', glyph: 'p', shape: 'blob', color: '#e06ba8', hp: 14, move: 3, rMin: 2, rMax: 3, atk: 7, def: 0, spd: 6, hit: 84,
+               ability: 'none',   abilityName: '—', cdMax: 99, blurb: 'Spits brine from the kelp.' },
+  brute:     { label: 'Anchor Brute', glyph: 'B', shape: 'anchor', color: '#9c3d54', hp: 34, move: 3, rMin: 1, rMax: 1, atk: 11, def: 3, spd: 3, hit: 82,
+               ability: 'none',   abilityName: '—', cdMax: 99, blurb: 'Hits like a dropped anchor, and shoves.' },
+  wraith:    { label: 'Mist Wraith', glyph: 'w', shape: 'ghost', color: '#8d9bb5', hp: 15, move: 6, rMin: 1, rMax: 1, atk: 8,  def: 0, spd: 9,  hit: 88,
+               ability: 'none',   abilityName: '—', cdMax: 99, blurb: 'Fast, thin, and already behind you.' },
+  idol:      { label: 'Coral Idol', glyph: 'I', shape: 'idol',   color: '#d97b4f', hp: 24, move: 2, rMin: 2, rMax: 4, atk: 8,  def: 2, spd: 4,  hit: 84,
+               ability: 'none',   abilityName: '—', cdMax: 99, blurb: 'It sings, and the reef answers.' },
+};
+
+// heroes/enemies: [class, name, x, y]
+export const MAPS = [
+  { name: 'Map 1 · Lantern Shoal', goal: 'Rout the husks creeping over Lantern Shoal.',
+    rows: [
+      '....~~..^^..',
+      '.==.~~.#.^^.',
+      '.==...oo....',
+      '..*..oooo.#.',
+      '.....oo..~~.',
+      '.^^...#..~~.',
+      '.^^..~~...#.',
+      '....~~..^^..',
+      '..*....^^...',
+    ],
+    heroes: [['scout','Fin',1,4],['harpooner','Juno',1,2],['mender','Pell',0,5],['warden','Mira',2,4],['tidecaller','Ora',0,3]],
+    enemies: [['husk','Husk',9,3],['husk','Husk',10,5],['spitter','Spitter',10,2],['wraith','Wraith',8,6],['husk','Husk',9,7],['brute','Brute',11,4]] },
+  { name: 'Map 2 · The Kelp Choke', goal: 'Hold the pier choke while the kelp hides spitters.',
+    rows: [
+      '~~..#....~~.',
+      '~~..#..^^...',
+      '....#..^^.#.',
+      '.==.##..oo..',
+      '.====*..oo#.',
+      '.==.##..oo..',
+      '....#..~~...',
+      '~~..#..~~.^^',
+      '~~.....*..^^',
+    ],
+    heroes: [['scout','Fin',1,4],['harpooner','Juno',0,3],['mender','Pell',0,5],['warden','Mira',2,4],['tidecaller','Ora',1,6]],
+    enemies: [['spitter','Spitter',10,1],['spitter','Spitter',11,6],['husk','Husk',8,3],['husk','Husk',8,5],['wraith','Wraith',9,4],['brute','Brute',10,4],['idol','Idol',11,4]] },
+  { name: 'Map 3 · Beaconfall', goal: 'Last light: break the idol choir at Beaconfall.',
+    rows: [
+      '.^^..~~..^^.',
+      '.^^.#~~#.^^.',
+      '....#oo#....',
+      '~~..oooo..~~',
+      '..*..oo..*..',
+      '~~..oooo..~~',
+      '....#oo#....',
+      '.^^.#~~#.^^.',
+      '.^^..~~..^^.',
+    ],
+    heroes: [['scout','Fin',1,4],['harpooner','Juno',0,3],['mender','Pell',0,5],['warden','Mira',2,4],['tidecaller','Ora',1,6]],
+    enemies: [['idol','Idol',10,4],['brute','Brute',9,3],['brute','Brute',9,5],['wraith','Wraith',8,1],['wraith','Wraith',8,7],['spitter','Spitter',11,2],['spitter','Spitter',11,6],['husk','Husk',7,4]] },
+];
