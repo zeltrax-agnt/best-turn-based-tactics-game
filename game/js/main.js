@@ -1,439 +1,599 @@
-// main.js — game state machine: initiative turns, player actions, enemy
-// activations, map progression, screenshot setups and the scripted self-test
-import { MAPS, TILE } from './config.js';
-import { spawnMap, turnOrder, beginUnitTurn, tickStatuses, unitAt, heroesOf, enemiesOf } from './units.js';
-import { moveRange, pathTo, ringTiles, key, manhattan } from './map.js';
-import { forecast, resolveAttack, castAbility, abilityTargets, stormTiles } from './combat.js';
-import { refreshIntents, planEnemyActivation } from './ai.js';
-import { drawBoard } from './render.js';
-import { renderRibbon, renderUnitCard, renderPreview, renderIntents, pushLog, banner, renderActions } from './hud.js';
-import { bindInput } from './input.js';
-import { sfx, toggleMute, isMuted } from './audio.js';
-
-const canvas = document.getElementById('board');
-const ctx = canvas.getContext('2d');
-
-const state = {
-  mapIndex: 0, map: MAPS[0], units: [], order: [], turnIdx: 0, round: 1,
-  active: null, phase: 'player', busy: false, floaters: [], particles: [],
-  stormFlash: null, kills: 0, turnsTaken: 0,
-  log: (html, cls) => pushLog(html, cls),
-  sfx,
-  floater(unit, text, color) {
-    state.floaters.push({ x: (unit.px + .5) * TILE, y: unit.py * TILE + 6, text, color, life: 1.4 });
-  },
-  burst(unit, color, n = 14) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 90;
-      state.particles.push({ x: (unit.px + .5) * TILE, y: (unit.py + .5) * TILE,
-        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, r: 2 + Math.random() * 3.5, color, life: .8 });
-    }
-  },
-};
-const ui = { mode: 'move', hover: null, cursor: null, moveTiles: [], rangeTiles: [],
-             aoeTiles: [], path: [], previewTarget: null, inspect: null, range: null };
-
-function refreshHud() {
-  renderRibbon(state);
-  renderUnitCard(state, ui.inspect || state.active);
-  renderIntents(state);
-  renderActions(state, ui);
-  const a = state.active, t = ui.previewTarget;
-  // preview works both ways: your strike, and the husk strike you are about to eat
-  renderPreview(state, a, t,
-    a && t && t.side !== a.side ? forecast(state.map, state.units, a, t) : null);
-}
-
-function computeOverlays() {
-  ui.moveTiles = []; ui.rangeTiles = []; ui.aoeTiles = []; ui.path = []; ui.range = null;
-  const u = state.active;
-  if (!u || u.hp <= 0 || state.phase !== 'player') return;
-  if (ui.mode === 'ability' && u.ability === 'storm' && ui.hover) {
-    ui.aoeTiles = stormTiles(ui.hover.x, ui.hover.y);
-    ui.rangeTiles = ringTiles(u.x, u.y, 2, 3);
-    return;
-  }
-  if (!u.moved && !u.acted) {
-    ui.range = moveRange(state.map, u, state.units);
-    ui.moveTiles = [...ui.range.tiles.values()].filter(t => !(t.x === u.x && t.y === u.y));
-    if (ui.hover && ui.range.tiles.has(key(ui.hover.x, ui.hover.y)))
-      ui.path = pathTo(ui.range, u, ui.hover.x, ui.hover.y) || [];
-  }
-  // attack range from where the warden stands (or will stand after moving)
-  const from = ui.path.length ? ui.path[ui.path.length - 1] : u;
-  ui.rangeTiles = ringTiles(from.x, from.y, u.rMin, u.rMax);
-}
-
-function startMap(index) {
-  state.mapIndex = index; state.map = MAPS[index];
-  state.units = spawnMap(state.map);
-  state.round = 1; state.kills = 0; state.turnsTaken = 0;
-  state.floaters = []; state.particles = []; state.stormFlash = null;
-  document.getElementById('end-screen').classList.add('hidden');
-  refreshIntents(state);
-  startRound(true);
-  pushLog('<b>' + state.map.name + '</b> — ' + state.map.goal);
-}
-
-function startRound(first = false) {
-  state.order = turnOrder(state.units);
-  state.turnIdx = 0;
-  for (const u of state.units) { u.acted = false; }
-  // lantern beacons wrap whoever stands on them in light
-  for (const u of heroesOf(state.units))
-    if (state.map.rows[u.y][u.x] === '*') { u.status.shield += 6; state.floater(u, '◆ ⛨+6', '#ffd97a'); }
-  if (!first) { state.round++; banner('ROUND ' + state.round, 900); sfx('turn'); }
-  advanceTurn();
-}
-
-function advanceTurn() {
-  if (checkEnd()) return;
-  while (state.turnIdx < state.order.length && state.order[state.turnIdx].hp <= 0) state.turnIdx++;
-  if (state.turnIdx >= state.order.length) { startRound(); return; }
-  const u = state.order[state.turnIdx];
-  state.active = u; ui.inspect = null; ui.previewTarget = null; ui.mode = 'move';
-  beginUnitTurn(u);
-  refreshIntents(state);
-  if (u.side === 'hero') {
-    state.phase = 'player'; state.busy = false;
-    ui.cursor = { x: u.x, y: u.y };
-    pushLog('<b>' + u.name + '</b> (' + u.label + ') — move, then attack or use ✦ ' + u.abilityName + '.');
-    sfx('select');
-  } else {
-    state.phase = 'enemy'; state.busy = true;
-    banner('⚔ HUSK TURN — ' + u.name, 750); sfx('enemy');
-    setTimeout(() => enemyActivation(u), 620);
-  }
-  computeOverlays(); refreshHud();
-}
-
-function endTurn() {
-  const u = state.active;
-  if (u) { u.acted = true; tickStatuses(u); }
-  state.turnIdx++; state.turnsTaken++;
-  ui.previewTarget = null; ui.mode = 'move';
-  refreshIntents(state);
-  advanceTurn();
-}
-
-function animatePath(unit, path, done) {
-  if (!path.length) { done(); return; }
-  state.busy = true;
-  let i = 0;
-  const step = () => {
-    if (i >= path.length) { unit.x = path[path.length-1].x; unit.y = path[path.length-1].y;
-      unit.px = unit.x; unit.py = unit.y; state.busy = false; done(); return; }
-    const from = { x: unit.px, y: unit.py }, to = path[i++];
-    const t0 = performance.now();
-    const tween = now => {
-      const k = Math.min(1, (now - t0) / 130);
-      unit.px = from.x + (to.x - from.x) * k;
-      unit.py = from.y + (to.y - from.y) * k - Math.sin(k * Math.PI) * .14;
-      if (k < 1) requestAnimationFrame(tween); else step();
-    };
-    requestAnimationFrame(tween);
-  };
-  sfx('move'); step();
-}
-
-function playerMoveTo(x, y) {
-  const u = state.active;
-  if (!ui.range || u.moved || u.acted) return false;
-  const path = pathTo(ui.range, u, x, y);
-  if (!path || !path.length) return false;
-  u.moved = true;
-  animatePath(u, path, () => {
-    u.moveLeft = 0; refreshIntents(state); computeOverlays(); refreshHud();
-    // auto-preview the nearest husk now in range, so the next click is informed
-    const foe = enemiesOf(state.units)
-      .filter(e => forecast(state.map, state.units, u, e).inRange)
-      .sort((a, b) => a.hp - b.hp)[0];
-    if (foe) { ui.previewTarget = foe; ui.mode = 'attack'; }
-    computeOverlays(); refreshHud();
-  });
-  return true;
-}
-
-function playerAttack(target) {
-  const u = state.active;
-  if (!u || u.acted || target.side === u.side) return false;
-  if (!forecast(state.map, state.units, u, target).inRange) {
-    pushLog('<b>' + target.name + '</b> is out of ' + u.name + "'s range (" +
-      u.rMin + '–' + u.rMax + ') or behind rock.', 'bad');
-    return false;
-  }
-  u.acted = true; ui.previewTarget = target;
-  const wasAlive = target.hp > 0;
-  resolveAttack(state, u, target);
-  if (wasAlive && target.hp <= 0) state.kills++;
-  refreshHud();
-  setTimeout(endTurn, 780);
-  return true;
-}
-
-function playerAbility(target) {
-  const u = state.active;
-  if (!u || u.acted || u.cd > 0) return false;
-  if (u.ability === 'slip') {
-    castAbility(state, u, u);
-    ui.mode = 'move'; computeOverlays(); refreshHud();
-    return true; // slipstream does not end the turn: move + strike after
-  }
-  if (!abilityTargets(state, u).includes(target)) {
-    pushLog('✦ ' + u.abilityName + ' cannot reach that target.', 'bad');
-    return false;
-  }
-  u.acted = true;
-  const before = enemiesOf(state.units).length;
-  castAbility(state, u, target);
-  state.kills += before - enemiesOf(state.units).length;
-  refreshHud();
-  setTimeout(() => { state.stormFlash = null; endTurn(); }, 900);
-  return true;
-}
-
-function enemyActivation(foe) {
-  if (state.phase === 'over' || foe.hp <= 0) { endTurn(); return; }
-  const plan = planEnemyActivation(state, foe);
-  foe.moved = true;
-  animatePath(foe, plan.path, () => {
-    state.busy = true;
-    if (plan.target && plan.target.hp > 0) {
-      ui.previewTarget = plan.target; refreshHud();
-      setTimeout(() => {
-        resolveAttack(state, foe, plan.target);
-        refreshHud();
-        setTimeout(endTurn, 720);
-      }, 380);
-    } else {
-      pushLog('<b>' + foe.name + '</b> scuttles closer through the shallows.');
-      setTimeout(endTurn, 420);
-    }
-  });
-}
-
-function checkEnd() {
-  if (state.phase === 'over') return true;
-  const foes = enemiesOf(state.units).length, heroes = heroesOf(state.units).length;
-  if (foes > 0 && heroes > 0) return false;
-  state.phase = 'over'; state.busy = false;
-  const won = foes === 0;
-  const last = state.mapIndex >= MAPS.length - 1;
-  const title = document.getElementById('end-title');
-  const text = document.getElementById('end-text');
-  const btn = document.getElementById('btn-next');
-  if (won && last) {
-    title.textContent = '✦ The reef glows again ✦';
-    text.textContent = 'All three shoals relit in ' + state.round + ' rounds. The husks settle ' +
-      'back into shells, and the lanterns burn steady over quiet water. Wardens standing: ' +
-      heroes + '/5 · husks shattered this map: ' + state.kills + '.';
-    btn.textContent = 'Play again from Map 1 ▸';
-    sfx('win');
-  } else if (won) {
-    title.textContent = state.map.name.split('·')[1].trim() + ' is clear!';
-    text.textContent = 'Routed in ' + state.round + ' rounds with ' + heroes + '/5 wardens standing. ' +
-      'The next shoal is already darkening — ' + MAPS[state.mapIndex + 1].goal;
-    btn.textContent = 'Next map ▸';
-    sfx('win');
-  } else {
-    title.textContent = 'The lanterns go dark…';
-    text.textContent = 'Every warden fell on ' + state.map.name + ' in round ' + state.round +
-      '. Tip: hold reef crests, hide in kelp, mark before you strike, and shove brutes into tidepools.';
-    btn.textContent = 'Retry this map ▸';
-    sfx('lose');
-  }
-  document.getElementById('end-screen').classList.remove('hidden');
-  refreshHud();
-  return true;
-}
-
-function onClick(x, y) {
-  if (state.phase !== 'player' || state.busy) return;
-  const u = state.active, clicked = unitAt(state.units, x, y);
-  ui.cursor = { x, y };
-  if (ui.mode === 'ability') {
-    if (clicked && playerAbility(clicked)) return;
-    if (u.ability === 'storm') { // clicking a tile centres the storm there
-      const near = enemiesOf(state.units).find(e => stormTiles(x, y).some(t => t.x === e.x && t.y === e.y));
-      if (near && playerAbility(near)) return;
-    }
-    pushLog('Pick a highlighted target for ✦ ' + u.abilityName + ', or Esc to cancel.');
-    return;
-  }
-  if (clicked && clicked.side === 'enemy') {
-    ui.previewTarget = clicked; ui.inspect = clicked; refreshHud();
-    if (!u.acted && forecast(state.map, state.units, u, clicked).inRange) playerAttack(clicked);
-    else if (!u.acted) pushLog('Move into range first — blue tiles, then strike <b>' + clicked.name + '</b>.');
-    return;
-  }
-  if (clicked && clicked.side === 'hero' && clicked !== u) {
-    ui.inspect = clicked; refreshHud(); return;
-  }
-  if (playerMoveTo(x, y)) return;
-  ui.inspect = null; refreshHud();
-}
-
-function onHover(tile) {
-  ui.hover = tile;
-  const u = state.active;
-  if (tile && u && u.side === 'hero' && state.phase === 'player') {
-    const hovered = unitAt(state.units, tile.x, tile.y);
-    if (hovered && hovered.side === 'enemy') { ui.previewTarget = hovered; ui.inspect = hovered; }
-    else if (hovered) ui.inspect = hovered;
-  }
-  computeOverlays(); refreshHud();
-}
-
-const handlers = {
-  hover: onHover, click: onClick,
-  cancel() { ui.mode = 'move'; ui.previewTarget = null; ui.inspect = null; computeOverlays(); refreshHud(); },
-  moveCursor(dx, dy) {
-    ui.cursor = ui.cursor || { x: state.active.x, y: state.active.y };
-    ui.cursor.x = Math.max(0, Math.min(11, ui.cursor.x + dx));
-    ui.cursor.y = Math.max(0, Math.min(8, ui.cursor.y + dy));
-    onHover({ ...ui.cursor });
-  },
-  confirmCursor() { if (ui.cursor) onClick(ui.cursor.x, ui.cursor.y); },
-  cycleInspect() {
-    const heroes = heroesOf(state.units);
-    const i = heroes.indexOf(ui.inspect || state.active);
-    ui.inspect = heroes[(i + 1) % heroes.length];
-    ui.cursor = { x: ui.inspect.x, y: ui.inspect.y };
-    refreshHud();
-  },
-  wait() { if (state.phase === 'player' && !state.busy) { pushLog('<b>' + state.active.name + '</b> holds position.'); endTurn(); } },
-  armAttack() { if (state.phase === 'player' && !state.active.acted) { ui.mode = 'attack'; computeOverlays(); refreshHud(); } },
-  armAbility() {
-    const u = state.active;
-    if (state.phase !== 'player' || u.acted || u.cd > 0) return;
-    if (u.ability === 'slip') { playerAbility(u); return; }
-    ui.mode = 'ability';
-    const targets = abilityTargets(state, u);
-    if (targets.length) { ui.hover = { x: targets[0].x, y: targets[0].y }; ui.previewTarget = targets[0].side === 'enemy' ? targets[0] : null; }
-    pushLog('✦ ' + u.abilityName + ': click a highlighted target.');
-    computeOverlays(); refreshHud();
-  },
-  toggleSound() {
-    document.getElementById('btn-sound').textContent = toggleMute() ? '♪ Sound off' : '♪ Sound on';
-  },
-  restart() { startMap(state.mapIndex); },
-};
-bindInput(canvas, handlers);
-document.getElementById('btn-attack').onclick = handlers.armAttack;
-document.getElementById('btn-ability').onclick = handlers.armAbility;
-document.getElementById('btn-wait').onclick = handlers.wait;
-document.getElementById('btn-sound').onclick = handlers.toggleSound;
-document.getElementById('btn-restart').onclick = handlers.restart;
-document.getElementById('btn-next').onclick = () => {
-  const won = enemiesOf(state.units).length === 0;
-  startMap(won ? (state.mapIndex + 1) % MAPS.length : state.mapIndex);
-};
-
-// render loop: animation, floaters, particles, flash decay
-let lastT = performance.now();
-function frame(now) {
-  const dt = Math.min(.05, (now - lastT) / 1000); lastT = now;
-  for (const u of state.units) if (u.flash > 0) u.flash = Math.max(0, u.flash - dt * 3);
-  state.floaters = state.floaters.filter(f => (f.life -= dt) > 0 && (f.y -= dt * 34, true));
-  state.particles = state.particles.filter(p => {
-    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; return p.life > 0;
-  });
-  drawBoard(ctx, state, ui, now);
-  requestAnimationFrame(frame);
-}
-
-// ---- deterministic screenshot setups (?shot=cover|aoe|enemy|victory) ----
-function setupShot(kind) {
-  startMap(kind === 'aoe' ? 1 : 0);
-  const byName = n => state.units.find(u => u.name.startsWith(n));
-  const place = (u, x, y) => { u.x = x; u.y = y; u.px = x; u.py = y; };
-  if (kind === 'cover') {
-    state.round = 3;
-    place(byName('Mira'), 5, 4); place(byName('Fin'), 6, 3); place(byName('Juno'), 3, 2);
-    place(byName('Ora'), 2, 6); place(byName('Pell'), 3, 5);
-    place(byName('Husk 1'), 7, 4); place(byName('Husk 2'), 8, 5); place(byName('Spitter'), 9, 2);
-    place(byName('Wraith'), 8, 6); place(byName('Brute'), 9, 4);
-    byName('Husk 1').status.mark = 2; byName('Husk 1').hp = 11;
-    byName('Wraith').status.wet = 2; byName('Mira').hp = 24; byName('Mira').status.shield = 6;
-    byName('Brute').hp = 27;
-    state.order = turnOrder(state.units);
-    state.active = byName('Mira'); state.phase = 'player'; state.busy = false;
-    beginUnitTurn(state.active);
-    ui.hover = { x: 6, y: 4 }; ui.cursor = { x: 7, y: 4 };
-    ui.previewTarget = byName('Husk 1'); ui.inspect = byName('Husk 1');
-    pushLog('<b>Juno</b> marks <b>Husk 1</b> — Mira can finish it (+50%).', 'good');
-    pushLog('<b>Ora</b> soaks <b>Wraith</b> Wet. Stormcall is ready.', 'good');
-  } else if (kind === 'aoe') {
-    state.round = 2;
-    place(byName('Ora'), 5, 4); place(byName('Mira'), 4, 4); place(byName('Fin'), 3, 3);
-    place(byName('Juno'), 2, 5); place(byName('Pell'), 2, 6);
-    place(byName('Husk 1'), 7, 4); place(byName('Husk 2'), 8, 4); place(byName('Wraith'), 7, 3);
-    place(byName('Brute'), 8, 5); place(byName('Idol'), 10, 4);
-    byName('Husk 1').status.wet = 2; byName('Wraith').status.wet = 2; byName('Husk 1').hp = 13;
-    state.order = turnOrder(state.units);
-    state.active = byName('Ora'); state.phase = 'player'; state.busy = false;
-    beginUnitTurn(state.active); ui.mode = 'ability';
-    ui.hover = { x: 7, y: 4 }; ui.cursor = { x: 7, y: 4 };
-    ui.previewTarget = byName('Husk 1'); ui.inspect = byName('Ora');
-    pushLog('<b>Ora</b> calls the storm — Wet husks take +5.', 'good');
-  } else if (kind === 'enemy') {
-    state.round = 2;
-    place(byName('Mira'), 5, 4); place(byName('Fin'), 6, 6); place(byName('Juno'), 3, 2);
-    place(byName('Pell'), 3, 5); place(byName('Ora'), 2, 6);
-    place(byName('Brute'), 7, 4); place(byName('Husk 1'), 7, 3); place(byName('Wraith'), 8, 6);
-    place(byName('Spitter'), 9, 2);
-    byName('Mira').hp = 19; byName('Fin').hp = 15;
-    state.order = turnOrder(state.units);
-    state.active = byName('Brute'); state.phase = 'enemy'; state.busy = true;
-    ui.inspect = byName('Brute'); ui.previewTarget = byName('Mira');
-    banner('⚔ HUSK TURN — Brute', 60000);
-    pushLog('<b>Brute</b> intends to smash <b>Mira</b> — intent was telegraphed.', 'bad');
-  } else if (kind === 'victory') {
-    startMap(2); state.round = 6; state.kills = 8;
-    for (const e of enemiesOf(state.units)) e.hp = 0;
-    byName('Mira').hp = 22; byName('Fin').hp = 14; byName('Ora').hp = 19;
-    state.order = turnOrder(state.units); state.active = byName('Fin');
-    checkEnd();
-  }
-  refreshIntents(state);
-  computeOverlays(); refreshHud();
-}
-
-// ---- scripted self-test (?test=1): select/move/attack/wait/enemy/win ----
-function runSelfTest() {
-  const results = [];
-  const ok = (name, cond) => results.push((cond ? 'PASS ' : 'FAIL ') + name);
-  startMap(0);
-  const fin = state.units.find(u => u.name === 'Fin');
-  ok('active is fastest warden (Fin)', state.active === fin);
-  const husk = enemiesOf(state.units)[0];
-  fin.x = husk.x - 1; fin.y = husk.y; fin.px = fin.x; fin.py = fin.y;
-  computeOverlays();
-  ok('move overlay non-empty', ui.moveTiles.length > 0);
-  ok('range overlay non-empty', ui.rangeTiles.length > 0);
-  const f = forecast(state.map, state.units, fin, husk);
-  ok('forecast in range with hit/dmg', f.inRange && f.hit >= 5 && f.dmg >= 1);
-  const hpBefore = husk.hp;
-  let landed = false;
-  for (let i = 0; i < 12 && !landed; i++) { fin.acted = false; landed = playerAttack(husk) && husk.hp < hpBefore; }
-  ok('attack can land and damage', landed || husk.hp < hpBefore);
-  clearTimeout(); // attack scheduled endTurn; let timers run naturally below
-  setTimeout(() => {
-    ok('turn advanced after attack', state.active !== fin || state.round > 1);
-    // fast-forward: wipe husks -> victory screen; then fresh map -> defeat path
-    for (const e of enemiesOf(state.units)) e.hp = 0;
-    ok('win path reachable', checkEnd() && !document.getElementById('end-screen').classList.contains('hidden'));
-    const el = document.createElement('div');
-    el.id = 'test-result';
-    el.textContent = results.join(' | ');
-    document.body.appendChild(el);
-    document.title = 'TEST ' + (results.every(r => r.startsWith('PASS')) ? 'ALL PASS' : 'FAILURES');
-  }, 1600);
-}
+// Emberfall Wardens — game orchestration: turns, actions, abilities, enemy
+// phase, boss phase change, win/lose. Modules: config/maps/units (data),
+// combat (ranges+forecast), ai (intents), render/hud/campaign (view),
+// input (keyboard), audio (procedural WebAudio).
+import { TERRAIN, TUNING, key, dist } from './config.js';
+import { MISSIONS } from './maps.js';
+import { CLASSES, makeUnit } from './units.js';
+import { moveRange, pathTo, strikeTiles, unitAt, forecast, resolveStrike } from './combat.js';
+import { refreshIntents, planMove, freeTileNear } from './ai.js';
+import { buildBoard, renderBoard, floatText, shakeBoard, banner, comboBanner } from './render.js';
+import { renderRibbon, renderObjective, renderForecast, renderUnitCard, renderActions, renderLog, renderHint } from './hud.js';
+import { showCampaign, showHelp, showEnd, hideOverlay } from './campaign.js';
+import { attachKeyboard } from './input.js';
+import { sfx, toggleMute } from './audio.js';
 
 const params = new URLSearchParams(location.search);
-if (params.get('shot')) setupShot(params.get('shot'));
-else startMap(0);
-requestAnimationFrame(frame);
-if (params.get('test')) runSelfTest();
-window.__game = { state, ui, handlers, startMap, setupShot, forecast };
+let seed = +(params.get('seed') || 7);
+const rng = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+const game = {
+  state: null,
+  speed: 1,
+
+  startMission(id) {
+    const mission = MISSIONS.find(m => m.id === id) || MISSIONS[0];
+    const units = [
+      ...mission.players.map(([cls, name, x, y]) => makeUnit(cls, name, x, y, 'player')),
+      ...mission.foes.map(([cls, name, x, y]) => makeUnit(cls, name, x, y, 'foe')),
+    ];
+    this.state = {
+      mission, units, turn: 1, phase: 'player', selected: null, activeFoe: null,
+      mode: 'idle', cursor: { x: 1, y: 4 }, hoverUnit: null, forecastPair: null,
+      log: [], beaconHp: 24, undoSnap: null,
+      stats: { kills: 0, unitsLost: 0, combos: 0, crits: 0 },
+    };
+    buildBoard(this.state, (x, y, hover) => hover ? this.hover(x, y) : this.click(x, y));
+    refreshIntents(this.state);
+    this.log(`Mission ${mission.id}: ${mission.title} — ${mission.objective}`, 'gold');
+    this.log('Red arrows = enemy intent. Hover a foe in range for the forecast.', '');
+    this.log('Combos win fights: oil→ignite, mark→execute, shove→lava, shield→counter.', 'gold');
+    banner('MISSION ' + mission.id + ' — YOUR TURN', 1000);
+    sfx.turn();
+    this.refresh();
+  },
+
+  log(text, kind = '') {
+    this.state.log.push({ text, kind });
+    if (this.state.log.length > 40) this.state.log.shift();
+  },
+
+  view() {
+    const s = this.state;
+    const v = { moveTiles: new Set(), atkTiles: new Set(), aoeTiles: new Set(),
+      healTiles: new Set(), pathTiles: new Set(), targetIds: new Set() };
+    const u = s.selected;
+    if (s.phase === 'player' && u && u.side === 'player' && !u.acted) {
+      if (!u.moved) for (const k of moveRange(s, u).cost.keys()) v.moveTiles.add(k);
+      if (s.mode === 'attack') {
+        for (const t of strikeTiles(u)) v.atkTiles.add(key(t.x, t.y));
+        for (const f of s.units.filter(f => f.side === 'foe' && f.hp > 0
+          && dist(u, f) >= u.minRange && dist(u, f) <= u.maxRange)) v.targetIds.add(f.id);
+      }
+      if (s.mode === 'ability') {
+        const ab = CLASSES[u.cls].ability;
+        for (const f of s.units.filter(f => f.hp > 0 && dist(u, f) <= ab.range
+          && (ab.ally ? f.side === 'player' : f.side === 'foe'))) {
+          v.targetIds.add(f.id);
+          (ab.ally ? v.healTiles : v.atkTiles).add(key(f.x, f.y));
+        }
+        if (ab.id === 'nova') {
+          const c = s.cursor;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
+            v.aoeTiles.add(key(c.x + dx, c.y + dy));
+        }
+      }
+      if (!u.moved && v.moveTiles.has(key(s.cursor.x, s.cursor.y))) {
+        const range = moveRange(s, u);
+        for (const p of pathTo(range, u, s.cursor.x, s.cursor.y)) v.pathTiles.add(key(p.x, p.y));
+      }
+    }
+    return v;
+  },
+
+  refresh() {
+    const s = this.state;
+    if (!s) return;
+    renderBoard(s, this.view());
+    renderRibbon(s);
+    renderObjective(s);
+    renderForecast(s, s.forecastPair);
+    renderUnitCard(s, s.hoverUnit || s.selected);
+    renderActions(s, {
+      attack: () => this.armAttack(), ability: () => this.armAbility(),
+      wait: () => this.waitUnit(), undo: () => this.undo(), endTurn: () => this.endTurn(),
+    });
+    renderLog(s);
+    const terr = TERRAIN[s.mission.rows[s.cursor.y][s.cursor.x]];
+    const sel = s.selected;
+    renderHint(s, `<span><b>${terr.name}</b> — ${terr.note}</span>`
+      + `<span>${sel && sel.side === 'player' && !sel.acted
+        ? 'Blue dots move · <b>1</b> attack · <b>2</b> ability · <b>U</b> undo · <b>E</b> end turn'
+        : 'Click a warden · <b>Tab</b> cycle · arrows+Enter work too · <b>H</b> help'}</span>`);
+  },
+
+  hover(x, y) {
+    const s = this.state;
+    if (!s || s.phase === 'over') return;
+    s.cursor = { x, y };
+    s.hoverUnit = unitAt(s, x, y);
+    const u = s.selected;
+    s.forecastPair = null;
+    if (u && u.side === 'player' && !u.acted && s.hoverUnit && s.hoverUnit.side === 'foe') {
+      const d = dist(u, s.hoverUnit);
+      if (s.mode === 'attack' && d >= u.minRange && d <= u.maxRange)
+        s.forecastPair = { atk: u, def: s.hoverUnit, fc: forecast(s, u, s.hoverUnit) };
+      else if (s.mode === 'ability' && u.cls === 'pyro' && d <= 3)
+        s.forecastPair = { atk: u, def: s.hoverUnit, label: 'CINDER NOVA (3x3)',
+          fc: forecast(s, u, s.hoverUnit, { fire: true }) };
+      else if (d <= u.maxRange + u.move)
+        s.forecastPair = { atk: u, def: s.hoverUnit, label: 'IF IN RANGE',
+          fc: forecast(s, u, s.hoverUnit) };
+    }
+    this.refresh();
+  },
+
+  click(x, y) {
+    const s = this.state;
+    if (!s || s.phase !== 'player') return;
+    s.cursor = { x, y };
+    const clicked = unitAt(s, x, y);
+    const u = s.selected;
+    // Confirm an attack / ability on a target.
+    if (u && u.side === 'player' && !u.acted && clicked) {
+      if (s.mode === 'attack' && clicked.side === 'foe'
+        && dist(u, clicked) >= u.minRange && dist(u, clicked) <= u.maxRange)
+        return this.doAttack(u, clicked);
+      if (s.mode === 'ability') return this.doAbility(u, clicked, x, y);
+    }
+    if (u && s.mode === 'ability' && u.cls === 'pyro' && dist(u, { x, y }) <= 3)
+      return this.doAbility(u, clicked, x, y);
+    // Move the selected warden.
+    if (u && u.side === 'player' && !u.acted && !u.moved && !clicked) {
+      const range = moveRange(s, u);
+      if (range.cost.has(key(x, y)) && (x !== u.x || y !== u.y)) return this.doMove(u, x, y);
+    }
+    // Select a unit (warden to command, foe to inspect).
+    if (clicked) {
+      s.selected = clicked;
+      s.mode = clicked.side === 'player' && !clicked.acted ? 'move' : 'idle';
+      s.forecastPair = null;
+      sfx.select();
+      this.refresh();
+      return;
+    }
+    this.refresh();
+  },
+
+  doMove(u, x, y) {
+    const s = this.state;
+    s.undoSnap = { unit: u, x: u.x, y: u.y };
+    u.x = x; u.y = y; u.moved = true;
+    s.mode = 'attack';
+    sfx.move();
+    const terr = s.mission.rows[y][x];
+    this.log(`${u.name} moves to ${TERRAIN[terr].name}.`, '');
+    if (terr === 'L') this.log('⚠ Lava! ' + u.name + ' will burn 4 at turn end — undo (U) if unintended.', 'bad');
+    refreshIntents(s);
+    this.refresh();
+  },
+
+  undo() {
+    const s = this.state;
+    if (!s.undoSnap || s.phase !== 'player') return;
+    const { unit, x, y } = s.undoSnap;
+    unit.x = x; unit.y = y; unit.moved = false;
+    s.undoSnap = null;
+    s.selected = unit;
+    s.mode = 'move';
+    this.log(unit.name + ' undoes the move.', '');
+    refreshIntents(s);
+    this.refresh();
+  },
+
+  armAttack() {
+    const s = this.state, u = s.selected;
+    if (!u || u.side !== 'player' || u.acted || s.phase !== 'player') return;
+    s.mode = 'attack';
+    sfx.select();
+    this.refresh();
+  },
+
+  armAbility() {
+    const s = this.state, u = s.selected;
+    if (!u || u.side !== 'player' || u.acted || u.cd > 0 || s.phase !== 'player') return;
+    if (u.cls === 'blade') return this.doAbility(u, null, u.x, u.y); // whirlwind is instant
+    s.mode = 'ability';
+    sfx.select();
+    this.refresh();
+  },
+
+  waitUnit() {
+    const u = this.state.selected;
+    if (!u || u.side !== 'player' || u.acted) return;
+    u.acted = true;
+    this.state.undoSnap = null;
+    this.log(u.name + ' waits, watching the ash.', '');
+    this.afterAction();
+  },
+
+  cancel() {
+    const s = this.state;
+    s.mode = s.selected && !s.selected.acted ? 'move' : 'idle';
+    s.forecastPair = null;
+    this.refresh();
+  },
+
+  cycleUnit() {
+    const s = this.state;
+    const ready = s.units.filter(u => u.side === 'player' && u.hp > 0 && !u.acted);
+    if (!ready.length) return;
+    const i = ready.indexOf(s.selected);
+    s.selected = ready[(i + 1) % ready.length];
+    s.cursor = { x: s.selected.x, y: s.selected.y };
+    s.mode = 'move';
+    sfx.select();
+    this.refresh();
+  },
+
+  async doAttack(atk, def) {
+    const s = this.state;
+    s.mode = 'idle'; s.forecastPair = null; s.undoSnap = null;
+    atk.acted = true;
+    sfx.swing();
+    await sleep(160 / this.speed);
+    const ev = resolveStrike(s, atk, def, rng);
+    this.presentStrike(ev);
+    this.afterAction();
+  },
+
+  presentStrike(ev) {
+    const s = this.state;
+    const { atk, def } = ev;
+    if (ev.fc.combo && ev.hit) {
+      s.stats.combos++;
+      comboBanner(ev.fc.combo);
+      sfx.combo();
+    }
+    if (!ev.hit) {
+      floatText(def.x, def.y, 'MISS — ' + ev.fc.missReason, '#cfd8ff');
+      this.log(`${atk.name} misses ${def.name} (${ev.roll} > ${ev.fc.hit}% — ${ev.fc.missReason}).`, 'bad');
+      sfx.miss();
+    } else {
+      def.flash = true;
+      floatText(def.x, def.y, (ev.crit ? 'CRIT ' : '') + '-' + ev.dmg, ev.crit ? '#ffd23e' : '#ff8a7a');
+      if (ev.crit) { s.stats.crits++; shakeBoard(); sfx.crit(); } else sfx.hit();
+      this.log(`${atk.name} hits ${def.name} for ${ev.dmg}${ev.crit ? ' CRITICAL' : ''}.`, ev.crit ? 'gold' : 'good');
+      setTimeout(() => { def.flash = false; this.refresh(); }, 450);
+    }
+    if (ev.counterDmg) {
+      floatText(atk.x, atk.y, 'counter -' + ev.counterDmg, '#ffb347');
+      this.log(`${def.name} counters ${atk.name} for ${ev.counterDmg}.`, 'bad');
+    }
+    if (ev.shieldCounter) {
+      floatText(def.x, def.y, 'shield counter -' + ev.shieldCounter, '#7fd4ff');
+      this.log(`Shield counter burns ${def.name} for ${ev.shieldCounter} — SHIELD → COUNTER.`, 'gold');
+      s.stats.combos++;
+    }
+    this.checkDeaths();
+    this.checkBossPhase();
+    this.refresh();
+  },
+
+  checkDeaths() {
+    const s = this.state;
+    for (const u of s.units) {
+      if (u.hp <= 0 && !u.dead) {
+        u.dead = true;
+        floatText(u.x, u.y, '💀 ' + u.name + ' falls', '#fff');
+        this.log(u.name + ' falls!', u.side === 'foe' ? 'good' : 'bad');
+        if (u.side === 'foe') s.stats.kills++; else s.stats.unitsLost++;
+        sfx.death();
+      }
+    }
+  },
+
+  checkBossPhase() {
+    const s = this.state;
+    const boss = s.units.find(u => u.boss && u.hp > 0);
+    if (!boss || boss.phase2 || boss.hp > boss.maxHp * TUNING.bossPhaseAt) return;
+    boss.phase2 = true;
+    boss.atk += 3;
+    boss.move += 1;
+    banner('🐉 CINDERMAW ENRAGES! +3 ATK — husks rise!', 1500);
+    comboBanner('BOSS PHASE 2 — burn her down before the ash spreads');
+    sfx.boss();
+    shakeBoard();
+    for (let i = 0; i < 2; i++) {
+      const spot = freeTileNear(s, boss.x, boss.y);
+      if (spot) s.units.push(makeUnit('husk', 'Ash Husk', spot.x, spot.y, 'foe'));
+    }
+    this.log('The Matriarch enrages and calls husks from the ash!', 'bad');
+    refreshIntents(s);
+  },
+
+  async doAbility(u, target, x, y) {
+    const s = this.state;
+    const ab = CLASSES[u.cls].ability;
+    const finish = () => { u.cd = ab.cd; u.acted = true; s.mode = 'idle'; s.undoSnap = null; this.afterAction(); };
+    if (ab.id === 'whirl') {
+      const foes = s.units.filter(f => f.side === 'foe' && f.hp > 0 && dist(u, f) === 1);
+      if (!foes.length) { this.log('Whirlwind needs an adjacent foe.', 'bad'); return this.refresh(); }
+      sfx.swing();
+      for (const f of foes) {
+        const bonus = f.status.mark ? TUNING.markBonus : 0;
+        if (f.status.mark) { f.status.mark = false; s.stats.combos++; comboBanner('MARK → EXECUTE'); }
+        f.hp -= 7 + bonus;
+        f.flash = true;
+        floatText(f.x, f.y, '🌀 -' + (7 + bonus), '#ffd166');
+      }
+      this.log(u.name + ' whirlwinds ' + foes.length + ' foe(s)!', 'gold');
+      this.checkDeaths(); this.checkBossPhase();
+      return finish();
+    }
+    if (!target && ab.id !== 'nova') return;
+    if (ab.id === 'mark') {
+      if (target.side !== 'foe' || dist(u, target) > ab.range) return;
+      target.status.mark = true;
+      floatText(target.x, target.y, '🎯 MARKED', '#8be28b');
+      this.log(u.name + ' marks ' + target.name + ' — next ally hit +4, cannot miss.', 'gold');
+      sfx.select();
+      return finish();
+    }
+    if (ab.id === 'nova') {
+      if (dist(u, { x, y }) > ab.range) return;
+      const foes = s.units.filter(f => f.side === 'foe' && f.hp > 0
+        && Math.abs(f.x - x) <= 1 && Math.abs(f.y - y) <= 1);
+      sfx.fire(); shakeBoard();
+      floatText(x, y, '💥 CINDER NOVA', '#ffb347');
+      for (const f of foes) {
+        let dmg = 8;
+        if (f.status.oil) {
+          dmg += TUNING.oilIgniteBonus; f.status.oil = false;
+          s.stats.combos++; comboBanner('OIL → IGNITE +' + TUNING.oilIgniteBonus); sfx.combo();
+        }
+        if (f.status.mark) { dmg += TUNING.markBonus; f.status.mark = false; }
+        f.hp -= dmg; f.status.burn = Math.max(f.status.burn, 2); f.flash = true;
+        floatText(f.x, f.y, '🔥 -' + dmg, '#ff8a5c');
+      }
+      this.log(u.name + ' novas ' + foes.length + ' foe(s) — they burn.', 'gold');
+      this.checkDeaths(); this.checkBossPhase();
+      return finish();
+    }
+    if (ab.id === 'aegis') {
+      if (target.side !== 'player' || dist(u, target) > ab.range) return;
+      target.hp = Math.min(target.maxHp, target.hp + 10);
+      target.status.shield = 2;
+      floatText(target.x, target.y, '✚ +10 🛡 SHIELD', '#7ee08a');
+      this.log(u.name + ' mends and shields ' + target.name + ' — melee foes will eat a counter.', 'good');
+      sfx.heal();
+      return finish();
+    }
+    if (ab.id === 'shove') {
+      if (target.side !== 'foe' || dist(u, target) !== 1) return;
+      target.status.oil = true;
+      const dx = Math.sign(target.x - u.x), dy = Math.sign(target.y - u.y);
+      const nx = target.x + dx, ny = target.y + dy;
+      const blocked = nx < 0 || ny < 0 || nx >= 12 || ny >= 9
+        || TERRAIN[s.mission.rows[ny][nx]].blocked || unitAt(s, nx, ny);
+      floatText(target.x, target.y, '🛢 OILED', '#e2a6ff');
+      if (blocked) {
+        target.hp -= 5; target.status.stun = 1;
+        floatText(target.x, target.y, '💫 slammed -5 STUN', '#ffd23e');
+        s.stats.combos++; comboBanner('SHOVE → SLAM + STUN'); sfx.combo();
+        this.log(u.name + ' oils and slams ' + target.name + ' into rock — stunned!', 'gold');
+      } else {
+        target.x = nx; target.y = ny;
+        if (s.mission.rows[ny][nx] === 'L') {
+          target.hp -= 4;
+          floatText(nx, ny, '🔥 LAVA -4', '#ff8a5c');
+          s.stats.combos++; comboBanner('SHOVE → LAVA'); sfx.combo();
+          this.log(u.name + ' shoves ' + target.name + ' into the lava!', 'gold');
+        } else this.log(u.name + ' oils and shoves ' + target.name + ' back.', 'good');
+      }
+      sfx.hit();
+      this.checkDeaths(); this.checkBossPhase();
+      refreshIntents(s);
+      return finish();
+    }
+  },
+
+  afterAction() {
+    const s = this.state;
+    this.checkDeaths();
+    if (this.checkEnd()) return;
+    const next = s.units.find(u => u.side === 'player' && u.hp > 0 && !u.acted);
+    s.selected = next || null;
+    s.mode = next ? 'move' : 'idle';
+    if (next) s.cursor = { x: next.x, y: next.y };
+    refreshIntents(s);
+    this.refresh();
+  },
+
+  tickStatuses(side) {
+    const s = this.state;
+    for (const u of s.units.filter(u => u.side === side && u.hp > 0)) {
+      const terr = s.mission.rows[u.y][u.x];
+      if (terr === 'S' && u.hp < u.maxHp) {
+        u.hp = Math.min(u.maxHp, u.hp + TERRAIN.S.heal);
+        floatText(u.x, u.y, '💧 +5 spring', '#7ee08a');
+      }
+      if (u.status.burn > 0) {
+        u.hp -= TUNING.burnTick;
+        u.status.burn--;
+        floatText(u.x, u.y, '🔥 burn -' + TUNING.burnTick, '#ff8a5c');
+        this.log(u.name + ' burns for ' + TUNING.burnTick + '.', side === 'foe' ? 'good' : 'bad');
+      }
+      if (u.status.shield > 0) u.status.shield--;
+      if (u.cd > 0) u.cd--;
+    }
+    this.checkDeaths();
+  },
+
+  lavaTick(side) {
+    const s = this.state;
+    for (const u of s.units.filter(u => u.side === side && u.hp > 0)) {
+      if (s.mission.rows[u.y][u.x] === 'L') {
+        u.hp -= TERRAIN.L.hazard;
+        floatText(u.x, u.y, '🔥 lava -' + TERRAIN.L.hazard, '#ff8a5c');
+        this.log(u.name + ' ends the turn in lava (-4).', side === 'foe' ? 'good' : 'bad');
+      }
+    }
+    this.checkDeaths();
+  },
+
+  async endTurn() {
+    const s = this.state;
+    if (!s || s.phase !== 'player') return;
+    s.phase = 'enemy';
+    s.selected = null; s.mode = 'idle'; s.forecastPair = null; s.undoSnap = null;
+    this.lavaTick('player');
+    if (this.checkEnd()) return;
+    banner('ENEMY PHASE', 800);
+    sfx.turn();
+    this.refresh();
+    await sleep(650 / this.speed);
+    this.tickStatuses('foe');
+    if (this.checkEnd()) return;
+    for (const foe of s.units.filter(u => u.side === 'foe' && u.hp > 0)) {
+      if (s.phase === 'over') return;
+      s.activeFoe = foe;
+      if (foe.status.stun > 0) {
+        foe.status.stun--;
+        floatText(foe.x, foe.y, '💫 stunned — skips', '#ffd23e');
+        this.log(foe.name + ' is stunned and skips.', 'good');
+        this.refresh();
+        await sleep(420 / this.speed);
+        continue;
+      }
+      const plan = planMove(s, foe);
+      foe.x = plan.x; foe.y = plan.y;
+      sfx.move();
+      this.refresh();
+      await sleep(430 / this.speed);
+      if (plan.beaconStrike) {
+        s.beaconHp -= 6;
+        shakeBoard(); sfx.hit();
+        floatText(plan.target.x, plan.target.y, '🗼 BEACON -6 (' + s.beaconHp + '♥)', '#ff5a4e');
+        this.log(foe.name + ' strikes the beacon! ' + s.beaconHp + '♥ left.', 'bad');
+        this.refresh();
+        await sleep(430 / this.speed);
+      } else if (plan.strike && plan.strike.hp > 0) {
+        sfx.swing();
+        await sleep(150 / this.speed);
+        const ev = resolveStrike(s, foe, plan.strike, rng);
+        this.presentStrike(ev);
+        await sleep(480 / this.speed);
+      }
+      if (this.checkEnd()) return;
+    }
+    this.lavaTick('foe');
+    s.activeFoe = null;
+    if (this.checkEnd()) return;
+    // New player turn.
+    s.turn++;
+    s.phase = 'player';
+    for (const u of s.units.filter(u => u.side === 'player')) { u.acted = false; u.moved = false; }
+    this.tickStatuses('player');
+    if (this.checkEnd()) return;
+    refreshIntents(s);
+    banner('TURN ' + s.turn + ' — YOUR MOVE', 850);
+    sfx.turn();
+    const first = s.units.find(u => u.side === 'player' && u.hp > 0);
+    s.selected = first || null;
+    s.mode = first ? 'move' : 'idle';
+    if (first) s.cursor = { x: first.x, y: first.y };
+    this.refresh();
+  },
+
+  checkEnd() {
+    const s = this.state;
+    if (s.phase === 'over') return true;
+    const playersAlive = s.units.some(u => u.side === 'player' && u.hp > 0);
+    const foesAlive = s.units.some(u => u.side === 'foe' && u.hp > 0);
+    const boss = s.units.find(u => u.boss);
+    let won = null;
+    if (!playersAlive || s.beaconHp <= 0) won = false;
+    else if (s.mission.kind === 'boss' && boss && boss.hp <= 0) won = true;
+    else if (s.mission.kind === 'rout' && !foesAlive) won = true;
+    else if (s.mission.kind === 'defend' && (!foesAlive || s.turn > s.mission.turns)) won = true;
+    if (won === null) return false;
+    s.phase = 'over';
+    this.refresh();
+    if (won) sfx.win(); else sfx.lose();
+    setTimeout(() => showEnd(s, won,
+      () => this.startMission(s.mission.id + 1),
+      () => this.startMission(s.mission.id),
+      () => this.openCampaign()), 700);
+    return true;
+  },
+
+  toggleSound() {
+    const muted = toggleMute();
+    document.getElementById('btn-sound').textContent = muted ? 'Sound Off' : 'Sound On';
+  },
+  openCampaign() { showCampaign(id => this.startMission(id)); },
+  openHelp() { showHelp(() => this.refresh()); },
+};
+
+// --- screenshot staging (?shot=cover|combo|campaign|victory) ---
+function stageShot(kind) {
+  if (kind === 'campaign') { game.startMission(1); game.openCampaign(); return; }
+  if (kind === 'victory') {
+    game.startMission(1);
+    const s = game.state;
+    s.turn = 6; s.stats = { kills: 6, unitsLost: 0, combos: 4, crits: 2 };
+    for (const f of s.units.filter(u => u.side === 'foe')) { f.hp = 0; f.dead = true; }
+    s.phase = 'over';
+    game.refresh();
+    showEnd(s, true, () => {}, () => {}, () => {});
+    return;
+  }
+  if (kind === 'combo') {
+    game.startMission(1);
+    const s = game.state;
+    const byName = n => s.units.find(u => u.name === n);
+    const pyro = byName('Ignis'), brute = byName('Brute');
+    pyro.x = 5; pyro.y = 4; brute.x = 7; brute.y = 4;
+    byName('Husk').x = 7; byName('Husk').y = 3;
+    s.units.filter(u => u.name === 'Husk')[1].x = 8;
+    s.units.filter(u => u.name === 'Husk')[1].y = 5;
+    brute.status.oil = true; brute.status.mark = true; brute.hp = 27;
+    byName('Kael').x = 5; byName('Kael').y = 3;
+    byName('Vex').x = 6; byName('Vex').y = 5;
+    byName('Mira').status.shield = 2;
+    s.turn = 3;
+    s.selected = pyro; s.mode = 'ability';
+    s.cursor = { x: 7, y: 4 };
+    refreshIntents(s);
+    game.log('Vex oils the Brute; Sora marks it. Ignis lines up Cinder Nova…', 'gold');
+    game.hover(7, 4);
+    comboBanner('OIL → IGNITE + MARK → EXECUTE', 60000);
+    return;
+  }
+  // cover: boss mission mid-battle, forecast + overlays + ribbon + intents
+  game.startMission(3);
+  const s = game.state;
+  const byName = n => s.units.find(u => u.name === n);
+  const kael = byName('Kael'), boss = byName('Cindermaw');
+  kael.x = 6; kael.y = 4;
+  byName('Sora').x = 4; byName('Sora').y = 3;
+  byName('Ignis').x = 4; byName('Ignis').y = 5;
+  byName('Mira').x = 5; byName('Mira').y = 6; byName('Mira').status.shield = 2;
+  byName('Vex').x = 6; byName('Vex').y = 6;
+  byName('Brute').x = 7; byName('Brute').y = 4; byName('Brute').status.mark = true; byName('Brute').hp = 29;
+  boss.x = 9; boss.y = 4; boss.hp = 41; boss.status.oil = true;
+  s.turn = 4;
+  s.stats.combos = 2;
+  s.selected = kael; s.mode = 'attack';
+  refreshIntents(s);
+  game.log('Sora marks the Brute — Kael can execute. Cindermaw is oiled for Ignis.', 'gold');
+  game.log('Boss enrages at 32♥. Finish the Brute, then ignite her.', '');
+  game.hover(7, 4);
+}
+
+document.getElementById('btn-campaign').onclick = () => game.openCampaign();
+document.getElementById('btn-help').onclick = () => game.openHelp();
+document.getElementById('btn-sound').onclick = () => game.toggleSound();
+document.getElementById('btn-speed').onclick = (e) => {
+  game.speed = game.speed === 1 ? 2 : 1;
+  e.target.textContent = 'Speed ' + game.speed + 'x';
+};
+attachKeyboard(game);
+window.__game = game;
+
+const shot = params.get('shot');
+if (shot) stageShot(shot);
+else if (params.get('mission')) game.startMission(+params.get('mission'));
+else { game.startMission(1); game.openCampaign(); }

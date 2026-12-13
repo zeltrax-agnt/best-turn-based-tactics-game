@@ -1,52 +1,58 @@
-/* hud.css — turn-order ribbon, unit card, damage preview, intents, log */
-#ribbon-wrap { display: flex; align-items: center; gap: 10px; padding: 3px 2px 8px; }
-#ribbon-label { font-size: 12px; font-weight: 900; letter-spacing: 2px; color: #8fd8e8; }
-#turn-ribbon { display: flex; gap: 4px; flex: 1; min-width: 0; overflow: hidden; }
-.ribbon-chip {
-  display: flex; align-items: center; gap: 4px; padding: 3px 7px 3px 4px; border-radius: 999px;
-  background: #123044; border: 2px solid #2e6a8c; font-size: 12px; font-weight: 700; white-space: nowrap;
-}
-.ribbon-chip .dot { width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 11px; color: #08131c; border: 2px solid rgba(255,255,255,.75); }
-.ribbon-chip.enemy { border-color: #8c3a4d; background: #33141f; }
-.ribbon-chip.active { border-color: #ffd97a; box-shadow: 0 0 14px rgba(255,200,70,.75); transform: translateY(-2px); }
-.ribbon-chip.done { opacity: .38; }
-.ribbon-chip.dead { opacity: .22; text-decoration: line-through; }
-#round-label { font-size: 14px; font-weight: 800; color: #ffd97a; white-space: nowrap; }
-
-#side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-#unit-card, #preview-card, #intent-card {
-  background: linear-gradient(160deg, rgba(24,58,82,.96), rgba(12,34,52,.96));
-  border: 2px solid #2e6a8c; border-radius: 12px; padding: 8px 12px;
-}
-#unit-card h2 { font-size: 20px; display: flex; gap: 8px; align-items: baseline; }
-#unit-card h2 .cls { font-size: 13px; color: #8fd8e8; letter-spacing: 1px; text-transform: uppercase; }
-.hpbar { height: 13px; background: #08131c; border: 1px solid #4d8bab; border-radius: 7px; overflow: hidden; margin: 6px 0 4px; }
-.hpbar i { display: block; height: 100%; background: linear-gradient(90deg,#37d67a,#a6e34d); }
-.hpbar.low i { background: linear-gradient(90deg,#e34d4d,#f2a03d); }
-.statline { font-size: 14px; color: #cfe8ef; line-height: 1.45; }
-.statline b { color: #fff; }
-.status-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
-  font-weight: 800; margin-right: 5px; background: #5a3d8c; color: #fff; }
-.status-tag.wet { background: #1d6fb8; } .status-tag.mark { background: #b8860b; }
-.status-tag.shield { background: #2e8c6a; }
-#preview-card { border-color: #b8860b; min-height: 74px; }
-#preview-card h3 { font-size: 13px; letter-spacing: 2px; color: #ffd97a; margin-bottom: 4px; }
-#preview-card .big { font-size: 19px; font-weight: 900; }
-#preview-card .why { font-size: 13.5px; color: #cfe8ef; line-height: 1.45; }
-#preview-card .lethal { color: #ff7a7a; font-weight: 900; }
-#action-bar { display: flex; gap: 8px; }
-#action-bar button { flex: 1; font-size: 15px; padding: 10px 4px; }
-#action-bar button.armed { background: linear-gradient(#b8860b,#8a5f00); border-color: #ffe9a8; color: #fff; }
-#action-bar button:disabled { opacity: .38; cursor: default; }
-kbd { background: rgba(0,0,0,.45); border-radius: 4px; padding: 0 5px; font-size: 11px; }
-#intent-card h3 { font-size: 13px; letter-spacing: 2px; color: #ff9db0; margin-bottom: 3px; }
-#intent-card div { font-size: 12.5px; line-height: 1.42; color: #f3dbe1; }
-#legend { display: flex; flex-wrap: wrap; gap: 5px 13px; font-size: 12.5px; color: #a9cdd9; }
-.sw { display: inline-block; width: 13px; height: 13px; border-radius: 3px; margin-right: 4px; vertical-align: -2px; }
-.sw.move { background: rgba(70,170,255,.75); } .sw.range { background: rgba(255,80,80,.75); }
-.sw.aoe { background: rgba(190,110,255,.8); }
-#hint { font-size: 12.5px; line-height: 1.42; color: #8fb6c6; }
-#log { list-style: none; font-size: 13px; line-height: 1.42; color: #cfe8ef;
-  background: rgba(6,20,32,.75); border-radius: 10px; padding: 7px 12px; min-height: 58px; }
-#log li b { color: #ffd97a; } #log li.bad { color: #ff9db0; } #log li.good { color: #9fe8b4; }
+/* Emberfall Wardens — side panels, forecast, overlays */
+#side{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+.panel{background:linear-gradient(160deg,var(--panel2),var(--panel));border:2px solid #5b4178;border-radius:13px;padding:10px 12px;box-shadow:0 8px 24px #0008}
+.panel h3{font-size:13px;letter-spacing:2px;color:var(--gold);margin-bottom:6px}
+#forecast{min-height:188px;border-color:#a06a2c;background:linear-gradient(160deg,#3d2547,#2a1836)}
+#forecast .fc-title{font-size:20px;font-weight:900;line-height:1.15}
+#forecast .fc-vs{display:flex;align-items:center;gap:9px;margin:7px 0}
+.fc-face{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:27px;color:#171126;border:3px solid #14101f;flex:none}
+.fc-arrow{font-size:24px;color:var(--gold);font-weight:900}
+.fc-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;font-size:15.5px}
+.fc-grid b{float:right;font-size:17px}
+.fc-grid .good{color:var(--green)}.fc-grid .bad{color:#ff9a8a}.fc-grid .gold{color:var(--gold)}
+.fc-note{margin-top:7px;font-size:14px;line-height:1.35;background:rgba(0,0,0,.34);border-left:4px solid var(--gold);border-radius:6px;padding:6px 8px}
+.fc-idle{font-size:15px;line-height:1.45;color:#e8dcc4}
+.fc-idle b{color:var(--gold)}
+#unit-card{min-height:128px}
+.uc-head{display:flex;gap:10px;align-items:center}
+.uc-face{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:33px;color:#171126;border:3px solid #14101f;flex:none}
+.uc-name{font-size:21px;font-weight:900;line-height:1.05}
+.uc-class{font-size:13.5px;color:#ffd9a0;font-weight:800;letter-spacing:.6px}
+.uc-hp{height:13px;background:#160d20;border:2px solid #000;border-radius:7px;overflow:hidden;margin:8px 0 6px;position:relative}
+.uc-hpfill{height:100%;background:linear-gradient(90deg,#58d977,#b6f29a)}
+.uc-hp span{position:absolute;inset:0;text-align:center;font-size:11px;font-weight:900;text-shadow:0 1px 2px #000;line-height:13px}
+.uc-stats{display:flex;gap:7px;flex-wrap:wrap;font-size:13.5px}
+.uc-stats span{background:rgba(0,0,0,.36);border:1.5px solid #6b4d8f;border-radius:7px;padding:2px 7px;font-weight:800}
+.uc-status{margin-top:6px;font-size:13.5px;font-weight:800;color:#ffd9a0;min-height:17px}
+#actions{display:flex;flex-direction:column;gap:7px}
+#actions .row{display:flex;gap:7px}
+#actions button{flex:1;font-size:15.5px;padding:9px 6px;line-height:1.2}
+#actions button small{display:block;font-size:11.5px;font-weight:700;color:#ffd9a0}
+#actions button.armed{background:linear-gradient(#b5532a,#7c2d16);border-color:var(--gold);box-shadow:0 0 14px #ffb34777}
+#btn-end{background:linear-gradient(#2e7d4f,#1d5535);border-color:#7ee08a;font-size:17px!important}
+#log{flex:1;min-height:92px;font-size:13.5px;line-height:1.42;overflow:hidden}
+#log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#log .lg-good{color:var(--green)}#log .lg-bad{color:#ff9a8a}#log .lg-gold{color:var(--gold);font-weight:800}
+#hintbar{height:30px;display:flex;align-items:center;justify-content:center;gap:16px;font-size:13.5px;font-weight:700;color:#e8dcc4;background:rgba(20,12,32,.8);border:2px solid #5b4178;border-radius:9px;white-space:nowrap;overflow:hidden}
+#hintbar b{color:var(--gold)}
+#overlay{position:fixed;inset:0;z-index:50;background:radial-gradient(900px 600px at 50% 30%,rgba(90,43,77,.92),rgba(14,8,24,.97));display:grid;place-items:center}
+.sheet{width:1060px;max-height:760px;text-align:center;padding:26px 34px}
+.sheet h1{font-size:56px;letter-spacing:3px;color:var(--gold);text-shadow:0 4px 0 #7a2d12,0 8px 30px #000}
+.sheet h1 span{color:var(--blue)}
+.sheet .sub{font-size:19px;color:#f3e6cb;margin:8px 0 20px;line-height:1.45}
+.mission-row{display:flex;gap:16px;justify-content:center}
+.mission-card{flex:1;text-align:left;background:linear-gradient(165deg,#3a2652,#241633);border:3px solid #7a5aa0;border-radius:17px;padding:17px;cursor:pointer;color:var(--ink)}
+.mission-card:hover{border-color:var(--gold);transform:translateY(-3px)}
+.mission-card .mnum{font-size:13px;font-weight:900;letter-spacing:2.5px;color:var(--blue)}
+.mission-card h2{font-size:25px;margin:4px 0 7px;color:#ffe9c4}
+.mission-card p{font-size:15px;line-height:1.45;color:#e8dcc4;min-height:66px}
+.mission-card .mobj{margin-top:9px;font-size:14.5px;font-weight:900;color:var(--gold);background:rgba(0,0,0,.35);border-radius:8px;padding:6px 8px}
+.mission-card .mdiff{margin-top:7px;font-size:13px;font-weight:800;color:#ff9a8a}
+.grade-big{font-size:150px;font-weight:900;line-height:1;color:var(--gold);text-shadow:0 6px 0 #7a2d12,0 14px 44px #000}
+.stat-row{display:flex;gap:14px;justify-content:center;margin:16px 0 22px}
+.stat-box{background:rgba(0,0,0,.4);border:2px solid #7a5aa0;border-radius:13px;padding:12px 22px;min-width:150px}
+.stat-box .sv{font-size:34px;font-weight:900;color:#ffe9c4}
+.stat-box .sk{font-size:12.5px;font-weight:900;letter-spacing:1.6px;color:var(--blue)}
+.sheet .big-btn{font-size:20px;padding:13px 30px;border-radius:13px;background:linear-gradient(#b5532a,#7c2d16);border-color:var(--gold)}
+.help-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 26px;text-align:left;font-size:16px;line-height:1.5;margin:14px 0 20px}
+.help-grid b{color:var(--gold)}
