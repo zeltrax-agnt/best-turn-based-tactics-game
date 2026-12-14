@@ -1,0 +1,84 @@
+* { box-sizing: border-box; margin: 0; }
+body {
+  font-family: system-ui, "Segoe UI", sans-serif; color: #eaf6fb;
+  background: radial-gradient(1200px 700px at 30% -10%, #16405a 0%, #0a2436 55%, #061824 100%);
+  min-height: 100vh; padding: 10px 14px;
+}
+#topbar { display: flex; align-items: center; gap: 18px; max-width: 1280px; margin: 0 auto 8px; }
+#brand h1 { font-size: 34px; letter-spacing: 3px; color: #bdefff; line-height: 1; }
+#brand h1 span { color: #ffd166; }
+#brand p { font-size: 13.5px; color: #9fd3e8; margin-top: 3px; max-width: 430px; }
+#turnstrip { display: flex; gap: 5px; flex: 1; justify-content: center; flex-wrap: wrap; }
+.turnchip {
+  width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center;
+  font-weight: 900; font-size: 19px; color: #10222b; border: 3px solid transparent; position: relative;
+}
+.turnchip.foe { border-radius: 50% 50% 12px 12px; color: #fff; }
+.turnchip.active { border-color: #ffe66d; transform: translateY(-4px) scale(1.12); }
+.turnchip.spent { opacity: 0.38; }
+.turnchip small { position: absolute; bottom: -2px; right: 2px; font-size: 10px; }
+#clockbox { text-align: right; font-size: 15px; line-height: 1.45; min-width: 190px; }
+#clockbox b { color: #ffd166; font-size: 19px; }
+#clockbox .tide { color: #7ee0ff; font-weight: 800; }
+#layout { display: flex; gap: 14px; max-width: 1280px; margin: 0 auto; align-items: flex-start; }
+#boardwrap { position: relative; flex: 0 0 auto; }
+#board {
+  width: 792px; height: 616px; border-radius: 14px; cursor: pointer;
+  border: 3px solid #2b6a86; box-shadow: 0 18px 50px rgba(0,0,0,0.55), inset 0 0 0 2px rgba(160,225,255,0.25);
+  background: #0d2f42;
+}
+#banner {
+  position: absolute; left: 50%; top: 16px; transform: translateX(-50%);
+  background: rgba(6,32,48,0.92); border: 2px solid #ffd166; color: #ffe9a8;
+  font-weight: 900; font-size: 21px; padding: 8px 22px; border-radius: 999px; white-space: nowrap;
+  pointer-events: none; z-index: 3;
+}
+.hidden { display: none !important; }
+#overlay {
+  position: absolute; inset: 0; z-index: 4; border-radius: 14px;
+  background: rgba(4,20,32,0.88); display: grid; place-items: center; padding: 26px;
+}
+.card { max-width: 680px; text-align: center; }
+.card h2 { font-size: 42px; letter-spacing: 2px; color: #bdefff; margin-bottom: 8px; }
+.card h2 span { color: #ffd166; }
+.card p { font-size: 17px; line-height: 1.5; color: #d7eef8; margin-bottom: 12px; }
+.card .rules { text-align: left; display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 14px 0; }
+.card .rule { background: rgba(30,80,105,0.65); border: 1px solid #2b6a86; border-radius: 10px; padding: 9px 12px; font-size: 14.5px; }
+.card .rule b { color: #ffd166; display: block; margin-bottom: 2px; }
+.chapters { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center; margin: 12px 0; }
+button {
+  font: inherit; font-weight: 800; color: #10222b; background: linear-gradient(#ffe9a8, #ffd166);
+  border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; font-size: 15.5px;
+  box-shadow: 0 3px 0 #a97c14;
+}
+button:hover { filter: brightness(1.07); }
+button.ghost { background: #1d4b63; color: #d7eef8; box-shadow: 0 3px 0 #0d2b3c; }
+button:disabled { opacity: 0.42; cursor: default; }
+#panel { flex: 1; min-width: 330px; display: flex; flex-direction: column; gap: 9px; }
+#panel > div { background: rgba(13,47,66,0.82); border: 1px solid #2b6a86; border-radius: 12px; padding: 11px 13px; }
+#chapterbox h2 { font-size: 20px; color: #ffe9a8; }
+#chapterbox p { font-size: 14.5px; color: #bfe3f2; margin-top: 2px; line-height: 1.4; }
+#chapterbox .chips { margin-top: 7px; display: flex; gap: 5px; flex-wrap: wrap; }
+#chapterbox .chips button { padding: 4px 9px; font-size: 12.5px; border-radius: 999px; }
+#selectedbox h3 { font-size: 21px; }
+#selectedbox p { font-size: 14.5px; color: #bfe3f2; line-height: 1.4; }
+#selectedbox .stats { font-weight: 800; color: #fff; margin: 4px 0; font-size: 15.5px; }
+#abilities { display: grid; gap: 8px; }
+.ability { text-align: left; display: block; width: 100%; padding: 10px 12px; }
+.ability b { font-size: 17px; }
+.ability small { display: block; font-weight: 600; font-size: 13.5px; margin-top: 2px; color: #4a3a08; }
+.ability.armed { outline: 3px solid #fff; background: linear-gradient(#fff3c4, #ffb703); }
+#forecast { min-height: 74px; font-size: 15px; line-height: 1.45; }
+#forecast b { color: #ffd166; font-size: 17px; }
+#forecast .kill { color: #7CFC9A; font-weight: 900; }
+#forecast .warn { color: #ff8fa3; font-weight: 800; }
+#actions { display: flex; gap: 8px; }
+#actions button { flex: 1; }
+#endturn { background: linear-gradient(#ff9e7a, #ef476f); color: #fff; box-shadow: 0 3px 0 #8f1d3a; font-size: 17px; }
+#logbox { font-size: 13.5px; line-height: 1.5; color: #a9d6ea; min-height: 96px; }
+#logbox div:first-child { color: #fff; font-weight: 700; }
+#keys { font-size: 12px; color: #7fb2c9; line-height: 1.5; padding: 0 4px; }
+.combo { display: flex; gap: 4px; margin-top: 6px; align-items: center; font-weight: 900; color: #ffd166; }
+.combo i { width: 26px; height: 12px; border-radius: 4px; background: #17445c; display: block; }
+.combo i.on { background: linear-gradient(90deg, #ffd166, #ef476f); }
+@media (max-width: 1220px) { #layout { flex-direction: column; } #board { width: 100%; height: auto; } }

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SLUICEBOUND — Open the Floodgates: Shove Drowned Knights into Steam Vents, Chain Lightning Through Rising Water</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <div id="brand">
+    <h1>SLUICE<span>BOUND</span></h1>
+    <p>Open the floodgates · shove the drowned into steam &amp; deep water · chain lightning through the wet</p>
+  </div>
+  <div id="turnstrip" aria-label="Turn order"></div>
+  <div id="clockbox"></div>
+</header>
+<main id="layout">
+  <section id="boardwrap">
+    <canvas id="board" width="828" height="644"></canvas>
+    <div id="banner" class="hidden"></div>
+    <div id="overlay" class="hidden"></div>
+  </section>
+  <aside id="panel">
+    <div id="chapterbox"></div>
+    <div id="selectedbox"></div>
+    <div id="abilities"></div>
+    <div id="forecast"></div>
+    <div id="actions"></div>
+    <div id="logbox"></div>
+    <p id="keys">Mouse: select · move · ability · target &nbsp;|&nbsp; Keys: WASD/arrows cursor · Enter confirm · Tab next hero · 1/2 ability · U undo move · E end turn · H help</p>
+  </aside>
+</main>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
